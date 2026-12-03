@@ -1,5 +1,5 @@
 name: supertux
-base: core24
+base: core26
 title: SuperTux
 contact: https://github.com/SuperTux/supertux/issues
 website: https://www.supertux.org
@@ -27,11 +27,13 @@ platforms:
 apps:
   supertux:
     command: bin/desktop-launch $SNAP/usr/games/supertux2
+    command-chain:
+      - bin/gpu-2604-wrapper
     plugs:
       - x11
       - wayland
       - unity7
-      - opengl
+      - gpu-2604
       - audio-playback
       - joystick
       - home
@@ -39,6 +41,12 @@ apps:
 
     environment:
       DBUS_FATAL_WARNINGS: 0
+
+plugs:
+  gpu-2604:
+    interface: content
+    target: $SNAP/gpu-2604
+    default-provider: mesa-2604
 
 parts:
   supertux:
@@ -52,6 +60,8 @@ parts:
 
     prime:
       - -**/libGLU.so*
+      - -**/libLLVM*.so*
+      - -**/libz3.so*
       - -**/libGLX_mesa.so*
       - -**/libboost_filesystem.so*
       - -**/libboost_locale.so*
@@ -71,15 +81,17 @@ parts:
     after: [desktop-glib-only]
     source: https://github.com/supertux/supertux.git
     override-build: |
-      last_committed_tag="$(git -C ../src describe --tags `git rev-list --tags --max-count=1`)"
+      # Only consider plain release tags (vX.Y.Z[.W]); upstream also has
+      # tags like 0.7.0.1-android, v0.7.0_STEAM and *-beta/-rc/-rev.
+      last_committed_tag="$(git -C ../src tag --list | grep -E '^v[0-9]+(\.[0-9]+)+$' | sort -V | tail -n1)"
       trimmed_tag="$(echo $last_committed_tag | sed 's/desc\///' | sed 's/git//' | sed 's/^v//')"
-      last_released_tag="$(snap info supertux | awk '$1 == "latest/beta:" { print $2 }')"
+      last_released_tag="$(snap info supertux | awk '$1 == "latest/beta:" { print $2 }' || true)"
       # If the latest tag from the upstream project has not been released to
       # beta, build that tag instead of master.
       if [ "${trimmed_tag}" != "${last_released_tag}" ]; then
         git fetch
         git checkout "${last_committed_tag}"
-        craftctl set version=$(git -C ../src describe --tags `git rev-list --tags --max-count=1` | sed 's/desc\///' | sed 's/git//' | sed 's/^v//')
+        craftctl set version="${trimmed_tag}"
       else
         craftctl set version=$(git describe --tags)
       fi
@@ -113,12 +125,9 @@ parts:
       - pkg-config
       - libfmt-dev
     stage-packages:
-      - libfmt9
+      - libfmt10
       - libstdc++6
-      - libgl1-mesa-dri
-      - libglx-mesa0
-      - libglu1-mesa
-      - libwayland-egl1-mesa
+      - libwayland-egl1
       - libsdl2-2.0-0
       - libsdl2-image-2.0-0
       - libopenal1
@@ -149,3 +158,12 @@ parts:
     stage-packages:
       - libglib2.0-bin
 
+  gpu-2604:
+    after: [supertux]
+    source: https://github.com/canonical/gpu-snap.git
+    plugin: dump
+    override-prime: |
+      craftctl default
+      ${CRAFT_PART_SRC}/bin/gpu-2604-cleanup mesa-2604
+    prime:
+      - bin/gpu-2604-wrapper
